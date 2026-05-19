@@ -1,0 +1,5 @@
+[tools]
+uv = "latest"
+
+[env]
+UV_CACHE_DIR = ".uv-cache"
