@@ -51,6 +51,24 @@ https://x.com/jingo_1016/status/2055262712561840423
 - 保存先は `data/posts.json` と `data/posts.csv` です。
 - 画像ダウンロード有効時は `data/images/<platform>/<account_id>/<post_id>/` に保存します。
 
+Discord Webhookへ未送信の投稿画像を送る:
+
+```bash
+DISCORD_WEBHOOK_URL='https://discord.com/api/webhooks/...' \
+PYTHONPATH=src mise exec -- uv run python -m vrcmtg_collector.cli send-discord \
+  --posts data/posts.json \
+  --state-db data/discord_sent.sqlite3
+```
+
+送信予定だけ確認する場合:
+
+```bash
+DISCORD_WEBHOOK_URL='https://discord.com/api/webhooks/...' \
+PYTHONPATH=src mise exec -- uv run python -m vrcmtg_collector.cli send-discord --dry-run
+```
+
+`send-discord` は `posts.json` の `post_url` をキーにして、送信成功後だけ SQLite の `sent_posts` に記録します。`--state-db` の SQLite ファイルと親ディレクトリは、存在しない場合に自動作成されます。再実行時は記録済みの投稿を送信しません。
+
 制限:
 
 - Xのログイン済みCookieやブラウザプロファイルは使いません。
