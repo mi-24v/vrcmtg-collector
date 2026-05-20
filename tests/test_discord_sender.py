@@ -1,4 +1,6 @@
 import json
+import sqlite3
+from datetime import datetime, timezone
 
 from vrcmtg_collector.discord_sender import (
     SentPostStore,
@@ -95,6 +97,90 @@ def test_unsent_posts_filters_already_sent_urls(tmp_path):
                 "platform": "x",
                 "account_id": "example",
                 "post_url": "https://x.com/example/status/1",
+                "local_image_paths": "data/images/x/example/1/1.jpg",
+            },
+            {
+                "circle_name": "Circle B",
+                "space_no": "B-02",
+                "platform": "x",
+                "account_id": "sample",
+                "post_url": "https://x.com/sample/status/2",
+                "local_image_paths": "data/images/x/sample/2/1.jpg",
+            },
+        ]
+    )
+
+    unsent = store.unsent_posts(posts)
+
+    assert [post.post_url for post in unsent] == ["https://x.com/sample/status/2"]
+
+
+def test_sent_post_store_persists_schema_json_timestamp_and_upserts(tmp_path):
+    db_path = tmp_path / "discord_sent.sqlite3"
+    store = SentPostStore(db_path)
+    post_url = "https://x.com/example/status/1"
+
+    store.mark_sent(
+        post_url=post_url,
+        message_id="first-message",
+        image_paths=["data/images/x/example/1/old.jpg"],
+    )
+    store.mark_sent(
+        post_url=post_url,
+        message_id="second-message",
+        image_paths=[
+            "data/images/x/example/1/new-1.jpg",
+            "data/images/x/example/1/new-2.jpg",
+        ],
+    )
+
+    with sqlite3.connect(db_path) as connection:
+        schema_rows = connection.execute("pragma table_info(sent_posts)").fetchall()
+        rows = connection.execute(
+            """
+            select post_url, sent_at, message_id, image_paths
+            from sent_posts
+            where post_url = ?
+            """,
+            (post_url,),
+        ).fetchall()
+        row_count = connection.execute("select count(*) from sent_posts").fetchone()[0]
+
+    assert [
+        (row[1], row[2], row[3], row[5])
+        for row in schema_rows
+    ] == [
+        ("post_url", "TEXT", 0, 1),
+        ("sent_at", "TEXT", 1, 0),
+        ("message_id", "TEXT", 0, 0),
+        ("image_paths", "TEXT", 1, 0),
+    ]
+    assert row_count == 1
+    assert len(rows) == 1
+
+    stored_post_url, sent_at, message_id, image_paths = rows[0]
+    parsed_sent_at = datetime.fromisoformat(sent_at)
+
+    assert stored_post_url == post_url
+    assert parsed_sent_at.tzinfo == timezone.utc
+    assert message_id == "second-message"
+    assert json.loads(image_paths) == [
+        "data/images/x/example/1/new-1.jpg",
+        "data/images/x/example/1/new-2.jpg",
+    ]
+
+
+def test_unsent_posts_filters_empty_post_urls(tmp_path):
+    db_path = tmp_path / "discord_sent.sqlite3"
+    store = SentPostStore(db_path)
+    posts = load_posts_from_rows(
+        [
+            {
+                "circle_name": "Circle A",
+                "space_no": "A-01",
+                "platform": "x",
+                "account_id": "example",
+                "post_url": "",
                 "local_image_paths": "data/images/x/example/1/1.jpg",
             },
             {
