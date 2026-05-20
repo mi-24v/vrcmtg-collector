@@ -5,7 +5,7 @@ from pathlib import Path
 
 import requests
 
-from vrcmtg_collector.cli import build_parser
+from vrcmtg_collector.cli import build_parser, main
 from vrcmtg_collector.discord_sender import (
     DiscordWebhookClient,
     SentPostStore,
@@ -23,6 +23,75 @@ def test_send_discord_parser_defaults():
     assert args.posts == Path("data/posts.json")
     assert args.state_db == Path("data/discord_sent.sqlite3")
     assert not args.dry_run
+
+
+def test_send_discord_main_requires_webhook_url(monkeypatch):
+    monkeypatch.setattr("sys.argv", ["vrcmtg-collector", "send-discord"])
+    monkeypatch.delenv("DISCORD_WEBHOOK_URL", raising=False)
+
+    try:
+        main()
+    except SystemExit as exc:
+        assert str(exc) == "DISCORD_WEBHOOK_URL is required"
+    else:
+        raise AssertionError("Expected SystemExit")
+
+
+def test_send_discord_main_dispatches_and_prints_summary(monkeypatch, capsys):
+    created_clients = []
+    send_calls = []
+
+    class FakeDiscordWebhookClient:
+        def __init__(self, webhook_url):
+            self.webhook_url = webhook_url
+            created_clients.append(self)
+
+    def fake_send_unsent_posts(posts, state_db, client, *, dry_run):
+        send_calls.append(
+            {
+                "posts": posts,
+                "state_db": state_db,
+                "client": client,
+                "dry_run": dry_run,
+            }
+        )
+        return SendResult(sent=1, skipped=2, failed=3, planned=6)
+
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "vrcmtg-collector",
+            "send-discord",
+            "--posts",
+            "custom/posts.json",
+            "--state-db",
+            "custom/sent.sqlite3",
+            "--dry-run",
+        ],
+    )
+    monkeypatch.setenv("DISCORD_WEBHOOK_URL", "https://discord.example/webhook")
+    monkeypatch.setattr(
+        "vrcmtg_collector.cli.DiscordWebhookClient",
+        FakeDiscordWebhookClient,
+    )
+    monkeypatch.setattr("vrcmtg_collector.cli.send_unsent_posts", fake_send_unsent_posts)
+
+    main()
+
+    assert len(created_clients) == 1
+    assert created_clients[0].webhook_url == "https://discord.example/webhook"
+    assert send_calls == [
+        {
+            "posts": Path("custom/posts.json"),
+            "state_db": Path("custom/sent.sqlite3"),
+            "client": created_clients[0],
+            "dry_run": True,
+        }
+    ]
+    assert (
+        "discord send complete: planned=6 sent=1 skipped=2 failed=3"
+        in capsys.readouterr().out
+    )
 
 
 def write_posts(path, rows):
