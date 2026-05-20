@@ -5,6 +5,9 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Protocol
+
+import requests
 
 
 @dataclass(frozen=True)
@@ -15,6 +18,14 @@ class DiscordPost:
     account_id: str
     post_url: str
     local_image_paths: list[str]
+
+
+@dataclass(frozen=True)
+class SendResult:
+    sent: int
+    skipped: int
+    failed: int
+    planned: int
 
 
 def split_paths(value: str) -> list[str]:
@@ -103,3 +114,85 @@ class SentPostStore:
                     json.dumps(image_paths, ensure_ascii=False),
                 ),
             )
+
+
+class DiscordClient(Protocol):
+    def send_post(self, post: DiscordPost) -> str | None:
+        ...
+
+
+class DiscordWebhookClient:
+    def __init__(self, webhook_url: str) -> None:
+        self.webhook_url = webhook_url
+
+    def send_post(self, post: DiscordPost) -> str | None:
+        files = []
+        handles = []
+        try:
+            for index, image_path in enumerate(post.local_image_paths, start=1):
+                path = Path(image_path)
+                handle = path.open("rb")
+                handles.append(handle)
+                files.append((f"files[{index - 1}]", (path.name, handle)))
+            response = requests.post(
+                self.webhook_url,
+                params={"wait": "true"},
+                data={
+                    "payload_json": json.dumps(
+                        {"content": format_message(post)},
+                        ensure_ascii=False,
+                    )
+                },
+                files=files,
+                timeout=30,
+            )
+            response.raise_for_status()
+            if response.content:
+                payload = response.json()
+                return payload.get("id")
+            return None
+        finally:
+            for handle in handles:
+                handle.close()
+
+
+def missing_image_paths(post: DiscordPost) -> list[str]:
+    return [image_path for image_path in post.local_image_paths if not Path(image_path).is_file()]
+
+
+def send_unsent_posts(
+    posts_path: Path,
+    state_db_path: Path,
+    client: DiscordClient,
+    dry_run: bool = False,
+) -> SendResult:
+    posts = load_posts(posts_path)
+    store = SentPostStore(state_db_path)
+    unsent = store.unsent_posts(posts)
+    sent = 0
+    failed = 0
+
+    for post in unsent:
+        missing_paths = missing_image_paths(post)
+        if missing_paths:
+            print(f"missing images for {post.post_url}: {', '.join(missing_paths)}")
+            failed += 1
+            continue
+        if dry_run:
+            print(f"would send {post.post_url}")
+            continue
+        try:
+            message_id = client.send_post(post)
+        except requests.RequestException as exc:
+            print(f"failed to send {post.post_url}: {exc}")
+            failed += 1
+            continue
+        store.mark_sent(post.post_url, message_id, post.local_image_paths)
+        sent += 1
+
+    return SendResult(
+        sent=sent,
+        skipped=len(posts) - len(unsent),
+        failed=failed,
+        planned=len(unsent),
+    )

@@ -8,6 +8,7 @@ from vrcmtg_collector.discord_sender import (
     load_posts,
     load_posts_from_rows,
 )
+from vrcmtg_collector.discord_sender import SendResult, send_unsent_posts
 
 
 def write_posts(path, rows):
@@ -197,3 +198,92 @@ def test_unsent_posts_filters_empty_post_urls(tmp_path):
     unsent = store.unsent_posts(posts)
 
     assert [post.post_url for post in unsent] == ["https://x.com/sample/status/2"]
+
+
+class FakeClient:
+    def __init__(self):
+        self.calls = []
+
+    def send_post(self, post):
+        self.calls.append(post)
+        return "message-1"
+
+
+def test_send_unsent_posts_dry_run_does_not_call_client_or_update_state(tmp_path):
+    image_path = tmp_path / "1.jpg"
+    image_path.write_bytes(b"image")
+    posts_path = tmp_path / "posts.json"
+    write_posts(
+        posts_path,
+        [
+            {
+                "circle_name": "Circle A",
+                "space_no": "A-01",
+                "platform": "x",
+                "account_id": "example",
+                "post_url": "https://x.com/example/status/1",
+                "local_image_paths": str(image_path),
+            }
+        ],
+    )
+    db_path = tmp_path / "discord_sent.sqlite3"
+    client = FakeClient()
+
+    result = send_unsent_posts(posts_path, db_path, client, dry_run=True)
+
+    assert result == SendResult(sent=0, skipped=0, failed=0, planned=1)
+    assert client.calls == []
+    assert not SentPostStore(db_path).has_sent("https://x.com/example/status/1")
+
+
+def test_send_unsent_posts_skips_missing_images_without_recording(tmp_path):
+    posts_path = tmp_path / "posts.json"
+    missing_image = tmp_path / "missing.jpg"
+    write_posts(
+        posts_path,
+        [
+            {
+                "circle_name": "Circle A",
+                "space_no": "A-01",
+                "platform": "x",
+                "account_id": "example",
+                "post_url": "https://x.com/example/status/1",
+                "local_image_paths": str(missing_image),
+            }
+        ],
+    )
+    db_path = tmp_path / "discord_sent.sqlite3"
+    client = FakeClient()
+
+    result = send_unsent_posts(posts_path, db_path, client)
+
+    assert result == SendResult(sent=0, skipped=0, failed=1, planned=1)
+    assert client.calls == []
+    assert not SentPostStore(db_path).has_sent("https://x.com/example/status/1")
+
+
+def test_send_unsent_posts_records_success_after_client_returns_message_id(tmp_path):
+    image_path = tmp_path / "1.jpg"
+    image_path.write_bytes(b"image")
+    posts_path = tmp_path / "posts.json"
+    write_posts(
+        posts_path,
+        [
+            {
+                "circle_name": "Circle A",
+                "space_no": "A-01",
+                "platform": "x",
+                "account_id": "example",
+                "post_url": "https://x.com/example/status/1",
+                "local_image_paths": str(image_path),
+            }
+        ],
+    )
+    db_path = tmp_path / "discord_sent.sqlite3"
+    client = FakeClient()
+
+    result = send_unsent_posts(posts_path, db_path, client)
+
+    assert result == SendResult(sent=1, skipped=0, failed=0, planned=1)
+    assert [post.post_url for post in client.calls] == ["https://x.com/example/status/1"]
+    assert SentPostStore(db_path).has_sent("https://x.com/example/status/1")
