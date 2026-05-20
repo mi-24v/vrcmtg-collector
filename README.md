@@ -62,3 +62,5 @@ https://x.com/jingo_1016/status/2055262712561840423
 ```bash
 mise exec -- uv run pytest -v
 ```
+
+GitHub Actions でも pull request と push 時に同じ pytest を実行します。
