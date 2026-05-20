@@ -5,7 +5,7 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Protocol
+from typing import Callable, Protocol
 
 import requests
 
@@ -63,11 +63,27 @@ def format_message(post: DiscordPost) -> str:
     )
 
 
+def filter_unsent_posts(
+    posts: list[DiscordPost],
+    has_sent: Callable[[str], bool] = lambda post_url: False,
+) -> list[DiscordPost]:
+    unsent: list[DiscordPost] = []
+    seen: set[str] = set()
+    for post in posts:
+        if not post.post_url or post.post_url in seen:
+            continue
+        seen.add(post.post_url)
+        if not has_sent(post.post_url):
+            unsent.append(post)
+    return unsent
+
+
 class SentPostStore:
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, initialize: bool = True) -> None:
         self.path = path
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        self._initialize()
+        if initialize:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            self._initialize()
 
     def _connect(self) -> sqlite3.Connection:
         return sqlite3.connect(self.path)
@@ -87,14 +103,19 @@ class SentPostStore:
 
     def has_sent(self, post_url: str) -> bool:
         with self._connect() as connection:
-            row = connection.execute(
-                "select 1 from sent_posts where post_url = ?",
-                (post_url,),
-            ).fetchone()
+            try:
+                row = connection.execute(
+                    "select 1 from sent_posts where post_url = ?",
+                    (post_url,),
+                ).fetchone()
+            except sqlite3.OperationalError as exc:
+                if "no such table" in str(exc):
+                    return False
+                raise
         return row is not None
 
     def unsent_posts(self, posts: list[DiscordPost]) -> list[DiscordPost]:
-        return [post for post in posts if post.post_url and not self.has_sent(post.post_url)]
+        return filter_unsent_posts(posts, self.has_sent)
 
     def mark_sent(self, post_url: str, message_id: str | None, image_paths: list[str]) -> None:
         with self._connect() as connection:
@@ -167,8 +188,12 @@ def send_unsent_posts(
     dry_run: bool = False,
 ) -> SendResult:
     posts = load_posts(posts_path)
-    store = SentPostStore(state_db_path)
-    unsent = store.unsent_posts(posts)
+    if dry_run and not state_db_path.exists():
+        store = None
+        unsent = filter_unsent_posts(posts)
+    else:
+        store = SentPostStore(state_db_path, initialize=not dry_run)
+        unsent = store.unsent_posts(posts)
     sent = 0
     failed = 0
 
@@ -187,6 +212,7 @@ def send_unsent_posts(
             print(f"failed to send {post.post_url}: {exc}")
             failed += 1
             continue
+        assert store is not None
         store.mark_sent(post.post_url, message_id, post.local_image_paths)
         sent += 1
 

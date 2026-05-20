@@ -316,7 +316,43 @@ def test_send_unsent_posts_dry_run_does_not_call_client_or_update_state(tmp_path
 
     assert result == SendResult(sent=0, skipped=0, failed=0, planned=1)
     assert client.calls == []
-    assert not SentPostStore(db_path).has_sent("https://x.com/example/status/1")
+    assert not db_path.exists()
+
+
+def test_send_unsent_posts_sends_duplicate_post_url_once(tmp_path):
+    image_path = tmp_path / "1.jpg"
+    image_path.write_bytes(b"image")
+    posts_path = tmp_path / "posts.json"
+    post_url = "https://x.com/example/status/1"
+    write_posts(
+        posts_path,
+        [
+            {
+                "circle_name": "Circle A",
+                "space_no": "A-01",
+                "platform": "x",
+                "account_id": "example",
+                "post_url": post_url,
+                "local_image_paths": str(image_path),
+            },
+            {
+                "circle_name": "Circle A",
+                "space_no": "A-01",
+                "platform": "x",
+                "account_id": "example",
+                "post_url": post_url,
+                "local_image_paths": str(image_path),
+            },
+        ],
+    )
+    db_path = tmp_path / "discord_sent.sqlite3"
+    client = FakeClient()
+
+    result = send_unsent_posts(posts_path, db_path, client)
+
+    assert result == SendResult(sent=1, skipped=1, failed=0, planned=1)
+    assert [post.post_url for post in client.calls] == [post_url]
+    assert SentPostStore(db_path).has_sent(post_url)
 
 
 def test_send_unsent_posts_skips_missing_images_without_recording(tmp_path):
