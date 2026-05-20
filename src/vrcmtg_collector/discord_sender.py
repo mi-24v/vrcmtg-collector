@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 
 
@@ -48,3 +50,56 @@ def format_message(post: DiscordPost) -> str:
             post.post_url,
         ]
     )
+
+
+class SentPostStore:
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._initialize()
+
+    def _connect(self) -> sqlite3.Connection:
+        return sqlite3.connect(self.path)
+
+    def _initialize(self) -> None:
+        with self._connect() as connection:
+            connection.execute(
+                """
+                create table if not exists sent_posts (
+                  post_url text primary key,
+                  sent_at text not null,
+                  message_id text,
+                  image_paths text not null
+                )
+                """
+            )
+
+    def has_sent(self, post_url: str) -> bool:
+        with self._connect() as connection:
+            row = connection.execute(
+                "select 1 from sent_posts where post_url = ?",
+                (post_url,),
+            ).fetchone()
+        return row is not None
+
+    def unsent_posts(self, posts: list[DiscordPost]) -> list[DiscordPost]:
+        return [post for post in posts if post.post_url and not self.has_sent(post.post_url)]
+
+    def mark_sent(self, post_url: str, message_id: str | None, image_paths: list[str]) -> None:
+        with self._connect() as connection:
+            connection.execute(
+                """
+                insert into sent_posts (post_url, sent_at, message_id, image_paths)
+                values (?, ?, ?, ?)
+                on conflict(post_url) do update set
+                  sent_at = excluded.sent_at,
+                  message_id = excluded.message_id,
+                  image_paths = excluded.image_paths
+                """,
+                (
+                    post_url,
+                    datetime.now(timezone.utc).isoformat(),
+                    message_id,
+                    json.dumps(image_paths, ensure_ascii=False),
+                ),
+            )

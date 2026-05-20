@@ -1,6 +1,11 @@
 import json
 
-from vrcmtg_collector.discord_sender import format_message, load_posts, load_posts_from_rows
+from vrcmtg_collector.discord_sender import (
+    SentPostStore,
+    format_message,
+    load_posts,
+    load_posts_from_rows,
+)
 
 
 def write_posts(path, rows):
@@ -55,3 +60,54 @@ def test_format_message_includes_metadata_and_source_url():
         "x: @example\n"
         "https://x.com/example/status/1"
     )
+
+
+def test_sent_post_store_creates_db_and_tracks_urls(tmp_path):
+    db_path = tmp_path / "nested" / "discord_sent.sqlite3"
+    store = SentPostStore(db_path)
+    post_url = "https://x.com/example/status/1"
+
+    assert not store.has_sent(post_url)
+
+    store.mark_sent(
+        post_url=post_url,
+        message_id="12345",
+        image_paths=["data/images/x/example/1/1.jpg"],
+    )
+
+    assert db_path.exists()
+    assert store.has_sent(post_url)
+
+
+def test_unsent_posts_filters_already_sent_urls(tmp_path):
+    db_path = tmp_path / "discord_sent.sqlite3"
+    store = SentPostStore(db_path)
+    store.mark_sent(
+        post_url="https://x.com/example/status/1",
+        message_id="12345",
+        image_paths=["data/images/x/example/1/1.jpg"],
+    )
+    posts = load_posts_from_rows(
+        [
+            {
+                "circle_name": "Circle A",
+                "space_no": "A-01",
+                "platform": "x",
+                "account_id": "example",
+                "post_url": "https://x.com/example/status/1",
+                "local_image_paths": "data/images/x/example/1/1.jpg",
+            },
+            {
+                "circle_name": "Circle B",
+                "space_no": "B-02",
+                "platform": "x",
+                "account_id": "sample",
+                "post_url": "https://x.com/sample/status/2",
+                "local_image_paths": "data/images/x/sample/2/1.jpg",
+            },
+        ]
+    )
+
+    unsent = store.unsent_posts(posts)
+
+    assert [post.post_url for post in unsent] == ["https://x.com/sample/status/2"]
