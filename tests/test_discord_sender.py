@@ -1,9 +1,11 @@
 import json
 import sqlite3
 from datetime import datetime, timezone
+from pathlib import Path
 
 import requests
 
+from vrcmtg_collector.cli import build_parser
 from vrcmtg_collector.discord_sender import (
     DiscordWebhookClient,
     SentPostStore,
@@ -12,6 +14,15 @@ from vrcmtg_collector.discord_sender import (
     load_posts_from_rows,
 )
 from vrcmtg_collector.discord_sender import SendResult, send_unsent_posts
+
+
+def test_send_discord_parser_defaults():
+    args = build_parser().parse_args(["send-discord"])
+
+    assert args.command == "send-discord"
+    assert args.posts == Path("data/posts.json")
+    assert args.state_db == Path("data/discord_sent.sqlite3")
+    assert not args.dry_run
 
 
 def write_posts(path, rows):
