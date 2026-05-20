@@ -2,7 +2,10 @@ import json
 import sqlite3
 from datetime import datetime, timezone
 
+import requests
+
 from vrcmtg_collector.discord_sender import (
+    DiscordWebhookClient,
     SentPostStore,
     format_message,
     load_posts,
@@ -287,3 +290,120 @@ def test_send_unsent_posts_records_success_after_client_returns_message_id(tmp_p
     assert result == SendResult(sent=1, skipped=0, failed=0, planned=1)
     assert [post.post_url for post in client.calls] == ["https://x.com/example/status/1"]
     assert SentPostStore(db_path).has_sent("https://x.com/example/status/1")
+
+
+def test_discord_webhook_client_posts_message_and_images_without_network(
+    tmp_path,
+    monkeypatch,
+):
+    first_image = tmp_path / "1.jpg"
+    second_image = tmp_path / "2.jpg"
+    first_image.write_bytes(b"first")
+    second_image.write_bytes(b"second")
+    post = load_posts_from_rows(
+        [
+            {
+                "circle_name": "Circle A",
+                "space_no": "A-01",
+                "platform": "x",
+                "account_id": "example",
+                "post_url": "https://x.com/example/status/1",
+                "local_image_paths": f"{first_image}|{second_image}",
+            }
+        ]
+    )[0]
+    request = {}
+    response = FakeResponse()
+
+    def fake_post(url, params, data, files, timeout):
+        request["url"] = url
+        request["params"] = params
+        request["data"] = data
+        request["files"] = files
+        request["timeout"] = timeout
+        return response
+
+    monkeypatch.setattr(requests, "post", fake_post)
+
+    message_id = DiscordWebhookClient("https://discord.example/webhook").send_post(post)
+
+    assert message_id == "message-1"
+    assert request["url"] == "https://discord.example/webhook"
+    assert request["params"] == {"wait": "true"}
+    assert request["timeout"] == 30
+    assert json.loads(request["data"]["payload_json"])["content"] == format_message(post)
+    assert [
+        (field_name, filename, handle.closed)
+        for field_name, (filename, handle) in request["files"]
+    ] == [
+        ("files[0]", "1.jpg", True),
+        ("files[1]", "2.jpg", True),
+    ]
+    assert response.raised
+
+
+def test_send_unsent_posts_continues_after_request_exception_and_records_success(
+    tmp_path,
+):
+    first_image = tmp_path / "1.jpg"
+    second_image = tmp_path / "2.jpg"
+    first_image.write_bytes(b"first")
+    second_image.write_bytes(b"second")
+    posts_path = tmp_path / "posts.json"
+    first_url = "https://x.com/example/status/1"
+    second_url = "https://x.com/sample/status/2"
+    write_posts(
+        posts_path,
+        [
+            {
+                "circle_name": "Circle A",
+                "space_no": "A-01",
+                "platform": "x",
+                "account_id": "example",
+                "post_url": first_url,
+                "local_image_paths": str(first_image),
+            },
+            {
+                "circle_name": "Circle B",
+                "space_no": "B-02",
+                "platform": "x",
+                "account_id": "sample",
+                "post_url": second_url,
+                "local_image_paths": str(second_image),
+            },
+        ],
+    )
+    db_path = tmp_path / "discord_sent.sqlite3"
+    client = RaisesThenSucceedsClient()
+
+    result = send_unsent_posts(posts_path, db_path, client)
+
+    assert result == SendResult(sent=1, skipped=0, failed=1, planned=2)
+    assert [post.post_url for post in client.calls] == [first_url, second_url]
+    store = SentPostStore(db_path)
+    assert not store.has_sent(first_url)
+    assert store.has_sent(second_url)
+
+
+class FakeResponse:
+    content = b'{"id": "message-1"}'
+
+    def __init__(self):
+        self.raised = False
+
+    def raise_for_status(self):
+        self.raised = True
+
+    def json(self):
+        return {"id": "message-1"}
+
+
+class RaisesThenSucceedsClient:
+    def __init__(self):
+        self.calls = []
+
+    def send_post(self, post):
+        self.calls.append(post)
+        if len(self.calls) == 1:
+            raise requests.RequestException("first failed")
+        return "message-2"
