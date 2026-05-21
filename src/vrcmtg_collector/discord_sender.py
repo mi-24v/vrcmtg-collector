@@ -5,9 +5,11 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable, Protocol
+from typing import Callable, Literal, Protocol
 
 import requests
+
+MessageFormat = Literal["embed", "text"]
 
 
 @dataclass(frozen=True)
@@ -61,6 +63,23 @@ def format_message(post: DiscordPost) -> str:
             post.post_url,
         ]
     )
+
+
+def format_embed(post: DiscordPost) -> dict[str, str]:
+    return {
+        "title": f"{post.circle_name} / {post.space_no}",
+        "description": f"{post.platform}: @{post.account_id}",
+        "url": post.post_url,
+    }
+
+
+def build_payload(post: DiscordPost, message_format: MessageFormat) -> dict[str, object]:
+    payload: dict[str, object] = {"allowed_mentions": {"parse": []}}
+    if message_format == "text":
+        payload["content"] = format_message(post)
+    else:
+        payload["embeds"] = [format_embed(post)]
+    return payload
 
 
 def filter_unsent_posts(
@@ -154,8 +173,9 @@ class DiscordClient(Protocol):
 
 
 class DiscordWebhookClient:
-    def __init__(self, webhook_url: str) -> None:
+    def __init__(self, webhook_url: str, *, message_format: MessageFormat = "embed") -> None:
         self.webhook_url = webhook_url
+        self.message_format = message_format
 
     def send_post(self, post: DiscordPost) -> str | None:
         files = []
@@ -171,10 +191,7 @@ class DiscordWebhookClient:
                 params={"wait": "true"},
                 data={
                     "payload_json": json.dumps(
-                        {
-                            "content": format_message(post),
-                            "allowed_mentions": {"parse": []},
-                        },
+                        build_payload(post, self.message_format),
                         ensure_ascii=False,
                     )
                 },

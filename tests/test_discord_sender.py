@@ -22,7 +22,14 @@ def test_send_discord_parser_defaults():
     assert args.command == "send-discord"
     assert args.posts == Path("data/posts.json")
     assert args.state_db == Path("data/discord_sent.sqlite3")
+    assert args.message_format == "embed"
     assert not args.dry_run
+
+
+def test_send_discord_parser_accepts_text_message_format():
+    args = build_parser().parse_args(["send-discord", "--message-format", "text"])
+
+    assert args.message_format == "text"
 
 
 def test_send_discord_main_requires_webhook_url(monkeypatch):
@@ -42,8 +49,9 @@ def test_send_discord_main_dispatches_and_prints_summary(monkeypatch, capsys):
     send_calls = []
 
     class FakeDiscordWebhookClient:
-        def __init__(self, webhook_url):
+        def __init__(self, webhook_url, *, message_format):
             self.webhook_url = webhook_url
+            self.message_format = message_format
             created_clients.append(self)
 
     def fake_send_unsent_posts(posts, state_db, client, *, dry_run):
@@ -67,6 +75,8 @@ def test_send_discord_main_dispatches_and_prints_summary(monkeypatch, capsys):
             "--state-db",
             "custom/sent.sqlite3",
             "--dry-run",
+            "--message-format",
+            "text",
         ],
     )
     monkeypatch.setenv("DISCORD_WEBHOOK_URL", "https://discord.example/webhook")
@@ -80,6 +90,7 @@ def test_send_discord_main_dispatches_and_prints_summary(monkeypatch, capsys):
 
     assert len(created_clients) == 1
     assert created_clients[0].webhook_url == "https://discord.example/webhook"
+    assert created_clients[0].message_format == "text"
     assert send_calls == [
         {
             "posts": Path("custom/posts.json"),
@@ -555,7 +566,14 @@ def test_discord_webhook_client_posts_message_and_images_without_network(
     assert request["timeout"] == 30
     assert request["headers"] == {"User-Agent": "vrcmtg-collector/0.1"}
     payload = json.loads(request["data"]["payload_json"])
-    assert payload["content"] == format_message(post)
+    assert "content" not in payload
+    assert payload["embeds"] == [
+        {
+            "title": "Circle A / A-01",
+            "description": "x: @example",
+            "url": "https://x.com/example/status/1",
+        }
+    ]
     assert payload["allowed_mentions"] == {"parse": []}
     assert [
         (field_name, filename, handle.closed)
@@ -565,6 +583,44 @@ def test_discord_webhook_client_posts_message_and_images_without_network(
         ("files[1]", "2.jpg", True),
     ]
     assert response.raised
+
+
+def test_discord_webhook_client_can_post_text_message_without_network(
+    tmp_path,
+    monkeypatch,
+):
+    image = tmp_path / "1.jpg"
+    image.write_bytes(b"first")
+    post = load_posts_from_rows(
+        [
+            {
+                "circle_name": "Circle A",
+                "space_no": "A-01",
+                "platform": "x",
+                "account_id": "example",
+                "post_url": "https://x.com/example/status/1",
+                "local_image_paths": str(image),
+            }
+        ]
+    )[0]
+    request = {}
+    response = FakeResponse()
+
+    def fake_post(url, params, data, files, timeout, headers):
+        request["data"] = data
+        return response
+
+    monkeypatch.setattr(requests, "post", fake_post)
+
+    DiscordWebhookClient(
+        "https://discord.example/webhook",
+        message_format="text",
+    ).send_post(post)
+
+    payload = json.loads(request["data"]["payload_json"])
+    assert payload["content"] == format_message(post)
+    assert "embeds" not in payload
+    assert payload["allowed_mentions"] == {"parse": []}
 
 
 def test_send_unsent_posts_continues_after_request_exception_and_records_success(
