@@ -67,7 +67,9 @@ DISCORD_WEBHOOK_URL='https://discord.com/api/webhooks/...' \
 PYTHONPATH=src mise exec -- uv run python -m vrcmtg_collector.cli send-discord --dry-run
 ```
 
-`send-discord` は `posts.json` の `post_url` をキーにして、送信成功後だけ SQLite の `sent_posts` に記録します。`--state-db` の SQLite ファイルと親ディレクトリは、存在しない場合に自動作成されます。再実行時は記録済みの投稿を送信しません。
+`send-discord` は `posts.json` の `post_url` をキーにして、送信成功後だけ SQLite の `sent_posts` に記録します。`--state-db` の SQLite ファイルと親ディレクトリは、通常送信時に存在しない場合は自動作成されます。`--dry-run` は Discord 送信も状態更新も行わないため、状態DBが存在しない場合でも作成しません。再実行時は記録済みの投稿を送信しません。
+
+`local_image_paths` が空の投稿は送信しません。`collect-posts --no-download` で作った `posts.json` を送る場合は、先に画像ダウンロードありで再収集してください。
 
 制限:
 

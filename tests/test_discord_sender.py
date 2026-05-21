@@ -283,6 +283,50 @@ def test_unsent_posts_filters_empty_post_urls(tmp_path):
     assert [post.post_url for post in unsent] == ["https://x.com/sample/status/2"]
 
 
+def test_unsent_posts_uses_one_database_connection(tmp_path):
+    db_path = tmp_path / "discord_sent.sqlite3"
+    store = SentPostStore(db_path)
+    store.mark_sent(
+        post_url="https://x.com/example/status/1",
+        message_id="12345",
+        image_paths=["data/images/x/example/1/1.jpg"],
+    )
+    original_connect = store._connect
+    connect_count = 0
+
+    def counted_connect():
+        nonlocal connect_count
+        connect_count += 1
+        return original_connect()
+
+    store._connect = counted_connect
+    posts = load_posts_from_rows(
+        [
+            {
+                "circle_name": "Circle A",
+                "space_no": "A-01",
+                "platform": "x",
+                "account_id": "example",
+                "post_url": "https://x.com/example/status/1",
+                "local_image_paths": "data/images/x/example/1/1.jpg",
+            },
+            {
+                "circle_name": "Circle B",
+                "space_no": "B-02",
+                "platform": "x",
+                "account_id": "sample",
+                "post_url": "https://x.com/sample/status/2",
+                "local_image_paths": "data/images/x/sample/2/1.jpg",
+            },
+        ]
+    )
+
+    unsent = store.unsent_posts(posts)
+
+    assert [post.post_url for post in unsent] == ["https://x.com/sample/status/2"]
+    assert connect_count == 1
+
+
 class FakeClient:
     def __init__(self):
         self.calls = []
@@ -368,6 +412,31 @@ def test_send_unsent_posts_skips_missing_images_without_recording(tmp_path):
                 "account_id": "example",
                 "post_url": "https://x.com/example/status/1",
                 "local_image_paths": str(missing_image),
+            }
+        ],
+    )
+    db_path = tmp_path / "discord_sent.sqlite3"
+    client = FakeClient()
+
+    result = send_unsent_posts(posts_path, db_path, client)
+
+    assert result == SendResult(sent=0, skipped=0, failed=1, planned=1)
+    assert client.calls == []
+    assert not SentPostStore(db_path).has_sent("https://x.com/example/status/1")
+
+
+def test_send_unsent_posts_skips_posts_without_local_images(tmp_path):
+    posts_path = tmp_path / "posts.json"
+    write_posts(
+        posts_path,
+        [
+            {
+                "circle_name": "Circle A",
+                "space_no": "A-01",
+                "platform": "x",
+                "account_id": "example",
+                "post_url": "https://x.com/example/status/1",
+                "local_image_paths": "",
             }
         ],
     )

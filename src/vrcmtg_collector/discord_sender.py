@@ -114,8 +114,19 @@ class SentPostStore:
                 raise
         return row is not None
 
+    def sent_post_urls(self) -> set[str]:
+        with self._connect() as connection:
+            try:
+                rows = connection.execute("select post_url from sent_posts").fetchall()
+            except sqlite3.OperationalError as exc:
+                if "no such table" in str(exc):
+                    return set()
+                raise
+        return {row[0] for row in rows}
+
     def unsent_posts(self, posts: list[DiscordPost]) -> list[DiscordPost]:
-        return filter_unsent_posts(posts, self.has_sent)
+        sent_urls = self.sent_post_urls()
+        return filter_unsent_posts(posts, sent_urls.__contains__)
 
     def mark_sent(self, post_url: str, message_id: str | None, image_paths: list[str]) -> None:
         with self._connect() as connection:
@@ -198,6 +209,10 @@ def send_unsent_posts(
     failed = 0
 
     for post in unsent:
+        if not post.local_image_paths:
+            print(f"no local images for {post.post_url}")
+            failed += 1
+            continue
         missing_paths = missing_image_paths(post)
         if missing_paths:
             print(f"missing images for {post.post_url}: {', '.join(missing_paths)}")
