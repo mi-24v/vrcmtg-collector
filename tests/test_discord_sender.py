@@ -336,6 +336,15 @@ class FakeClient:
         return "message-1"
 
 
+class RaisesOSErrorClient:
+    def __init__(self):
+        self.calls = []
+
+    def send_post(self, post):
+        self.calls.append(post)
+        raise OSError("cannot open attachment")
+
+
 def test_send_unsent_posts_dry_run_does_not_call_client_or_update_state(tmp_path):
     image_path = tmp_path / "1.jpg"
     image_path.write_bytes(b"image")
@@ -475,6 +484,33 @@ def test_send_unsent_posts_records_success_after_client_returns_message_id(tmp_p
     assert result == SendResult(sent=1, skipped=0, failed=0, planned=1)
     assert [post.post_url for post in client.calls] == ["https://x.com/example/status/1"]
     assert SentPostStore(db_path).has_sent("https://x.com/example/status/1")
+
+
+def test_send_unsent_posts_treats_attachment_oserror_as_post_failure(tmp_path):
+    image_path = tmp_path / "1.jpg"
+    image_path.write_bytes(b"image")
+    posts_path = tmp_path / "posts.json"
+    write_posts(
+        posts_path,
+        [
+            {
+                "circle_name": "Circle A",
+                "space_no": "A-01",
+                "platform": "x",
+                "account_id": "example",
+                "post_url": "https://x.com/example/status/1",
+                "local_image_paths": str(image_path),
+            }
+        ],
+    )
+    db_path = tmp_path / "discord_sent.sqlite3"
+    client = RaisesOSErrorClient()
+
+    result = send_unsent_posts(posts_path, db_path, client)
+
+    assert result == SendResult(sent=0, skipped=0, failed=1, planned=1)
+    assert [post.post_url for post in client.calls] == ["https://x.com/example/status/1"]
+    assert not SentPostStore(db_path).has_sent("https://x.com/example/status/1")
 
 
 def test_discord_webhook_client_posts_message_and_images_without_network(

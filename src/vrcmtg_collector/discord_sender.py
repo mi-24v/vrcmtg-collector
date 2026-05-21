@@ -223,7 +223,7 @@ def send_unsent_posts(
             continue
         try:
             message_id = client.send_post(post)
-        except requests.RequestException as exc:
+        except (OSError, requests.RequestException) as exc:
             print(f"failed to send {post.post_url}: {exc}")
             failed += 1
             continue
