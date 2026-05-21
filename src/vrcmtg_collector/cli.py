@@ -28,6 +28,7 @@ def build_parser() -> argparse.ArgumentParser:
     send_discord = subcommands.add_parser("send-discord")
     send_discord.add_argument("--posts", type=Path, default=Path("data/posts.json"))
     send_discord.add_argument("--state-db", type=Path, default=Path("data/discord_sent.sqlite3"))
+    send_discord.add_argument("--message-format", choices=["embed", "text"], default="embed")
     send_discord.add_argument("--dry-run", action="store_true")
 
     return parser
@@ -54,7 +55,7 @@ def main() -> None:
         result = send_unsent_posts(
             args.posts,
             args.state_db,
-            DiscordWebhookClient(webhook_url),
+            DiscordWebhookClient(webhook_url, message_format=args.message_format),
             dry_run=args.dry_run,
         )
         print(
