@@ -1,6 +1,7 @@
 [project]
 name = "vrcmtg-collector"
 version = "0.1.0"
+license = { file = "LICENSE" }
 requires-python = ">=3.11"
 dependencies = [
   "beautifulsoup4>=4.12",
