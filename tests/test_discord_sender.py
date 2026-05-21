@@ -555,7 +555,14 @@ def test_discord_webhook_client_posts_message_and_images_without_network(
     assert request["timeout"] == 30
     assert request["headers"] == {"User-Agent": "vrcmtg-collector/0.1"}
     payload = json.loads(request["data"]["payload_json"])
-    assert payload["content"] == format_message(post)
+    assert "content" not in payload
+    assert payload["embeds"] == [
+        {
+            "title": "Circle A / A-01",
+            "description": "x: @example",
+            "url": "https://x.com/example/status/1",
+        }
+    ]
     assert payload["allowed_mentions"] == {"parse": []}
     assert [
         (field_name, filename, handle.closed)

@@ -63,6 +63,14 @@ def format_message(post: DiscordPost) -> str:
     )
 
 
+def format_embed(post: DiscordPost) -> dict[str, str]:
+    return {
+        "title": f"{post.circle_name} / {post.space_no}",
+        "description": f"{post.platform}: @{post.account_id}",
+        "url": post.post_url,
+    }
+
+
 def filter_unsent_posts(
     posts: list[DiscordPost],
     has_sent: Callable[[str], bool] = lambda post_url: False,
@@ -172,7 +180,7 @@ class DiscordWebhookClient:
                 data={
                     "payload_json": json.dumps(
                         {
-                            "content": format_message(post),
+                            "embeds": [format_embed(post)],
                             "allowed_mentions": {"parse": []},
                         },
                         ensure_ascii=False,
