@@ -554,7 +554,9 @@ def test_discord_webhook_client_posts_message_and_images_without_network(
     assert request["params"] == {"wait": "true"}
     assert request["timeout"] == 30
     assert request["headers"] == {"User-Agent": "vrcmtg-collector/0.1"}
-    assert json.loads(request["data"]["payload_json"])["content"] == format_message(post)
+    payload = json.loads(request["data"]["payload_json"])
+    assert payload["content"] == format_message(post)
+    assert payload["allowed_mentions"] == {"parse": []}
     assert [
         (field_name, filename, handle.closed)
         for field_name, (filename, handle) in request["files"]

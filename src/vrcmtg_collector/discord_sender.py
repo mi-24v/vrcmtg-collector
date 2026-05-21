@@ -171,7 +171,10 @@ class DiscordWebhookClient:
                 params={"wait": "true"},
                 data={
                     "payload_json": json.dumps(
-                        {"content": format_message(post)},
+                        {
+                            "content": format_message(post),
+                            "allowed_mentions": {"parse": []},
+                        },
                         ensure_ascii=False,
                     )
                 },
