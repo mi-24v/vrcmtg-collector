@@ -536,12 +536,13 @@ def test_discord_webhook_client_posts_message_and_images_without_network(
     request = {}
     response = FakeResponse()
 
-    def fake_post(url, params, data, files, timeout):
+    def fake_post(url, params, data, files, timeout, headers):
         request["url"] = url
         request["params"] = params
         request["data"] = data
         request["files"] = files
         request["timeout"] = timeout
+        request["headers"] = headers
         return response
 
     monkeypatch.setattr(requests, "post", fake_post)
@@ -552,6 +553,7 @@ def test_discord_webhook_client_posts_message_and_images_without_network(
     assert request["url"] == "https://discord.example/webhook"
     assert request["params"] == {"wait": "true"}
     assert request["timeout"] == 30
+    assert request["headers"] == {"User-Agent": "vrcmtg-collector/0.1"}
     assert json.loads(request["data"]["payload_json"])["content"] == format_message(post)
     assert [
         (field_name, filename, handle.closed)

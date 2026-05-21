@@ -176,6 +176,7 @@ class DiscordWebhookClient:
                     )
                 },
                 files=files,
+                headers={"User-Agent": "vrcmtg-collector/0.1"},
                 timeout=30,
             )
             response.raise_for_status()
